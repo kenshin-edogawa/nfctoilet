@@ -278,7 +278,11 @@
       const timer=setTimeout(()=>finish(reject,new Error('Waktu habis. Tempelkan HP ke tag NFC lalu coba lagi.')),30000);
       try {
         const ndef=new NDEFReader();
-        ndef.onreading=ev=>{ const uid=String(ev.serialNumber||'').replace(/[^0-9a-f]/gi,'').toUpperCase(); if(uid) finish(resolve,uid); else finish(reject,new Error('UID tag tidak terbaca. Coba tempelkan lagi.')); };
+        ndef.onreading=ev=>{
+          const uid=String(ev.serialNumber||'').replace(/[^0-9a-f]/gi,'').toUpperCase(); let url='';
+          try{ const recs=(ev.message&&ev.message.records)||[]; for(const rec of recs){ if(rec.recordType==='url'||rec.recordType==='absolute-url'||rec.recordType==='text'){ const t=new TextDecoder(rec.encoding||'utf-8').decode(rec.data); if(/[?&]room=/.test(t)){ url=t; break; } } } }catch(e){}
+          if(uid) finish(resolve,{uid:uid,url:url}); else finish(reject,new Error('UID tag tidak terbaca. Coba tempelkan lagi.'));
+        };
         ndef.onreadingerror=()=>{ /* tag tidak terbaca, tunggu tempelan berikutnya */ };
         ndef.scan({signal:ctrl.signal}).catch(e=>{
           const n=e&&e.name;
@@ -302,7 +306,12 @@
   document.getElementById('scanBtn').addEventListener('click',function(){
     const btn=this; hideBox('checklistError'); show(document.getElementById('scanInfo'),false);
     btn.disabled=true; btn.textContent='Tempelkan HP ke tag NFC...';
-    readNfcUid().then(uid=>{ btn.textContent='Memverifikasi tag...'; return api('verifyTag',CFG.room,CFG.token,uid); })
+    readNfcUid().then(r=>{
+      // Kode toilet & key dibaca langsung dari isi tag; jika tidak ada, pakai parameter di alamat halaman
+      const m1=/[?&]room=([^&#\s]+)/.exec(r.url||''), m2=/[?&]key=([^&#\s]+)/.exec(r.url||'');
+      window.verRoom=m1?decodeURIComponent(m1[1]):CFG.room; window.verKey=m2?decodeURIComponent(m2[1]):CFG.token;
+      btn.textContent='Memverifikasi tag...'; return api('verifyTag',window.verRoom,window.verKey,r.uid);
+    })
     .then(data=>{
       if (!data || !data.ok) throw new Error(data ? data.message : 'Verifikasi tag gagal.');
       window.tagProof=data.proof; window.currentTasks=data.tasks;
@@ -337,7 +346,7 @@
     const beforeFile=document.getElementById('beforePhoto').files[0], afterFile=document.getElementById('afterPhoto').files[0];
     if(!beforeFile||!afterFile){btn.disabled=false;btn.textContent='Simpan Checklist';errBox('checklistError','Foto sebelum dan sesudah wajib diambil.');return;}
     Promise.all([fileToPayload(beforeFile),fileToPayload(afterFile)]).then(photos=>
-      api('submitChecklist',{roomCode:CFG.room,token:CFG.token,proof:window.tagProof,answers:answers,notes:document.getElementById('notes').value,beforePhoto:photos[0],afterPhoto:photos[1]})
+      api('submitChecklist',{roomCode:window.verRoom,token:window.verKey,proof:window.tagProof,answers:answers,notes:document.getElementById('notes').value,beforePhoto:photos[0],afterPhoto:photos[1]})
     ).then(result=>{
       btn.disabled = false; btn.textContent = 'Simpan Checklist';
       document.getElementById('checklistForm').reset(); window.tagProof='';
@@ -408,7 +417,7 @@
 
   function scanIntoInput(btn,inputId) {
     hideBox('dashError'); const old=btn.textContent; btn.disabled=true; btn.textContent='Tempelkan HP ke tag NFC...';
-    readNfcUid().then(uid=>{ document.getElementById(inputId).value=uid; })
+    readNfcUid().then(r=>{ document.getElementById(inputId).value=r.uid; })
       .catch(err=>errBox('dashError',err.message||String(err)))
       .then(()=>{ btn.disabled=false; btn.textContent=old; });
   }
